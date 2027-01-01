@@ -45,6 +45,14 @@ def init_db():
             created_at      TEXT DEFAULT (datetime('now'))
         );
 
+        CREATE TABLE IF NOT EXISTS customer_visits (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            camera_serial   TEXT NOT NULL,
+            dwell_seconds   REAL NOT NULL,
+            ended_at        TEXT DEFAULT (datetime('now'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_visits_ended ON customer_visits(ended_at);
+
         CREATE TABLE IF NOT EXISTS daily_counts (
             id              INTEGER PRIMARY KEY AUTOINCREMENT,
             camera_serial   TEXT NOT NULL,
@@ -138,12 +146,13 @@ def init_db():
             conn.commit()
         except Exception:
             pass
-    for col, dflt_sql in [
-        ("last_snapshot_at", "''"),
-        ("connection_mode",  "''"),
+    for col, sqltype, dflt_sql in [
+        ("last_snapshot_at", "TEXT",    "''"),
+        ("connection_mode",  "TEXT",    "''"),
+        ("active_persons",   "INTEGER", "0"),
     ]:
         try:
-            conn.execute(f"ALTER TABLE cameras ADD COLUMN {col} TEXT DEFAULT {dflt_sql}")
+            conn.execute(f"ALTER TABLE cameras ADD COLUMN {col} {sqltype} DEFAULT {dflt_sql}")
             conn.commit()
         except Exception:
             pass
@@ -245,6 +254,39 @@ def update_snapshot(serial, b64, connection_mode=None):
         )
     conn.commit()
     conn.close()
+
+
+def update_active_persons(serial, count):
+    conn = get_conn()
+    conn.execute("UPDATE cameras SET active_persons=? WHERE serial=?", (count, serial))
+    conn.commit()
+    conn.close()
+
+
+def log_customer_visit(serial, dwell_seconds):
+    conn = get_conn()
+    conn.execute(
+        "INSERT INTO customer_visits (camera_serial, dwell_seconds) VALUES (?,?)",
+        (serial, dwell_seconds),
+    )
+    conn.commit()
+    conn.close()
+
+
+def get_presence_summary():
+    conn = get_conn()
+    customers_now = conn.execute(
+        "SELECT COALESCE(SUM(active_persons),0) FROM cameras WHERE enabled=1"
+    ).fetchone()[0]
+    visits_today, avg_dwell = conn.execute(
+        "SELECT COUNT(*), COALESCE(AVG(dwell_seconds),0) FROM customer_visits WHERE date(ended_at)=date('now')"
+    ).fetchone()
+    conn.close()
+    return {
+        "customers_now":          customers_now,
+        "visits_today":           visits_today,
+        "avg_dwell_seconds_today": round(avg_dwell, 1),
+    }
 
 
 def inc_empty_scans(serial):

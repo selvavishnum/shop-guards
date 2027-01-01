@@ -295,6 +295,7 @@ class IngestBody(BaseModel):
     snapshot_b64: str | None = ""
     detection: dict
     connection_mode: str | None = None   # "rtsp" | "isapi" | "offline" — reported by the agent
+    presence: dict | None = None         # {"active_count": int, "ended_visits": [{"dwell_seconds": float}]}
 
 
 @app.post("/api/ingest")
@@ -317,6 +318,11 @@ async def ingest(body: IngestBody, x_agent_key: str = Header(default="")):
 
     if snap_b64:
         database.update_snapshot(body.serial, snap_b64, body.connection_mode)
+
+    if body.presence:
+        database.update_active_persons(body.serial, body.presence.get("active_count", 0))
+        for v in body.presence.get("ended_visits", []):
+            database.log_customer_visit(body.serial, v["dwell_seconds"])
 
     database.set_setting("agent_last_seen", str(int(time.time())))
 
@@ -355,6 +361,14 @@ async def system_status():
     camera quietly failing (or an agent running in ISAPI fallback mode)
     actually shows up instead of a false "Live"."""
     return database.get_system_status()
+
+
+@app.get("/api/presence/summary")
+async def presence_summary():
+    """Customers Now (live count, summed across cameras with the 'Tracking'
+    feature enabled) + today's average dwell time, fed by the lightweight
+    per-camera centroid tracker in ai_detector.py / the on-site agent."""
+    return database.get_presence_summary()
 
 
 def _agent_authed(x_agent_key: str) -> bool:

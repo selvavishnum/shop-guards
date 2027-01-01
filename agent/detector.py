@@ -33,6 +33,7 @@ class Detector:
         self.model = YOLO(model_path)
         self.conf  = conf
         self._prev = {}  # serial -> small grayscale frame, for motion scoring
+        self._trackers = {}  # serial -> PersonTracker, for "customers now" + dwell time
 
     # ── helpers ────────────────────────────────────────────────────────────────
     @staticmethod
@@ -58,6 +59,17 @@ class Detector:
         if not ok:
             return ""
         return base64.b64encode(buf.tobytes()).decode()
+
+    def _presence(self, serial, persons):
+        """Feeds this scan's person centroids into the per-camera tracker.
+        Returns {"active_count": int, "ended_visits": [...]}."""
+        if serial not in self._trackers:
+            from tracker import PersonTracker
+            self._trackers[serial] = PersonTracker()
+        centroids = [((d["bbox"][0] + d["bbox"][2]) / 2 / w, (d["bbox"][1] + d["bbox"][3]) / 2 / h)
+                     for d, w, h in persons]
+        active_count, ended = self._trackers[serial].update(centroids)
+        return {"active_count": active_count, "ended_visits": ended}
 
     # ── main ───────────────────────────────────────────────────────────────────
     def analyze(self, serial, frame_bgr, zones, features, jpeg_quality=70):
@@ -94,23 +106,25 @@ class Detector:
         annotated_b64 = self._encode(annotated, jpeg_quality) if (persons or vehicles or bags or phones) else ""
         snapshot_b64  = self._encode(frame_bgr, jpeg_quality)
 
-        return {
-            "detection": {
-                "person_count":    len(persons),
-                "vehicle_count":   len(vehicles),
-                "bag_count":       len(bags),
-                "phone_count":     len(phones),
-                "persons":         [{"confidence": p["confidence"], "in_zone": p["in_zone"]} for p in persons],
-                "vehicles":        [{"confidence": v["confidence"], "label": v["label"]} for v in vehicles],
-                "bags":            [{"confidence": b["confidence"]} for b in bags],
-                "phones":          [{"confidence": p["confidence"]} for p in phones],
-                "in_zone_count":   sum(1 for p in persons if p["in_zone"]),
-                "vehicle_in_zone": sum(1 for v in vehicles if v["in_zone"]),
-                "motion_score":    self._motion(serial, frame_bgr),
-                "annotated_b64":   annotated_b64,
-            },
-            "snapshot_b64": annotated_b64 or snapshot_b64,
+        detection = {
+            "person_count":    len(persons),
+            "vehicle_count":   len(vehicles),
+            "bag_count":       len(bags),
+            "phone_count":     len(phones),
+            "persons":         [{"confidence": p["confidence"], "in_zone": p["in_zone"]} for p in persons],
+            "vehicles":        [{"confidence": v["confidence"], "label": v["label"]} for v in vehicles],
+            "bags":            [{"confidence": b["confidence"]} for b in bags],
+            "phones":          [{"confidence": p["confidence"]} for p in phones],
+            "in_zone_count":   sum(1 for p in persons if p["in_zone"]),
+            "vehicle_in_zone": sum(1 for v in vehicles if v["in_zone"]),
+            "motion_score":    self._motion(serial, frame_bgr),
+            "annotated_b64":   annotated_b64,
         }
+
+        result = {"detection": detection, "snapshot_b64": annotated_b64 or snapshot_b64}
+        if features.get("human_tracking"):
+            result["presence"] = self._presence(serial, [(p, w, h) for p in persons])
+        return result
 
     @staticmethod
     def _draw(img, persons, vehicles, bags, phones):

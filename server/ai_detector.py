@@ -6,6 +6,7 @@ from PIL import Image, ImageDraw
 
 _model = None
 _prev_frames: dict[str, np.ndarray] = {}
+_trackers: dict = {}   # serial -> PersonTracker, for "customers now" + dwell time
 
 _PERSON  = [0]
 _VEHICLE = [1, 2, 3, 5, 7]   # bicycle, car, motorcycle, bus, truck
@@ -38,6 +39,17 @@ def _motion_score(serial: str, image: Image.Image) -> float:
     if prev is None:
         return 0.0
     return float(np.abs(small - prev).mean() / 255.0)
+
+
+def _presence(serial: str, persons: list) -> dict:
+    """Feeds this scan's person centroids into the per-camera tracker.
+    Returns {"active_count": int, "ended_visits": [...]}."""
+    if serial not in _trackers:
+        from tracker import PersonTracker
+        _trackers[serial] = PersonTracker()
+    centroids = [(p["cx"], p["cy"]) for p in persons]
+    active_count, ended = _trackers[serial].update(centroids)
+    return {"active_count": active_count, "ended_visits": ended}
 
 
 def _annotate(image: Image.Image, persons, vehicles, bags, phones) -> str:
@@ -100,7 +112,7 @@ def analyze(serial: str, image: Image.Image, zones: list, monitor_type: str,
     motion = _motion_score(serial, image)
     b64    = _annotate(image.copy(), persons, vehicles, bags, phones) if (persons or vehicles or bags or phones) else ""
 
-    return {
+    result = {
         "person_count":    len(persons),
         "vehicle_count":   len(vehicles),
         "bag_count":       len(bags),
@@ -115,3 +127,6 @@ def analyze(serial: str, image: Image.Image, zones: list, monitor_type: str,
         "annotated_b64":   b64,
         "monitor_type":    monitor_type,
     }
+    if features.get("human_tracking"):
+        result["presence"] = _presence(serial, persons)
+    return result

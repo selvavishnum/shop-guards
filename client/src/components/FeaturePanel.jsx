@@ -5,7 +5,7 @@ import { api } from "../services/api";
 const FEATURES = [
   { key: "theft",          label: "Theft",    desc: "Intrusion, after-hours, crowd" },
   { key: "vehicle",        label: "Vehicle",  desc: "Cars, bikes, trucks" },
-  { key: "human_tracking", label: "Tracking", desc: "Track persons by ID" },
+  { key: "human_tracking", label: "Tracking", desc: "Customers Now + dwell time" },
   { key: "staff",          label: "Staff",    desc: "Phone use, idle, behavior" },
   { key: "face",           label: "Face",     desc: "Staff attendance (check in/out)" },
   { key: "product",        label: "Product",  desc: "Bags, backpacks in zone" },

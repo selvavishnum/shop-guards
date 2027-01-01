@@ -10,6 +10,13 @@ function parseFeat(str) {
   try { return JSON.parse(str || "{}"); } catch { return {}; }
 }
 
+function formatDwell(seconds) {
+  if (!seconds) return "—";
+  const m = Math.floor(seconds / 60);
+  const s = Math.round(seconds % 60);
+  return m > 0 ? `${m}m ${s}s` : `${s}s`;
+}
+
 const FEAT_KEYS = ["theft","vehicle","human_tracking","staff","face","product"];
 const FEAT_LABELS = { theft:"THEFT", vehicle:"VEH", human_tracking:"TRACK", staff:"STAFF", face:"FACE", product:"PROD" };
 
@@ -82,6 +89,7 @@ function CameraRow({ camera, live, selected, onClick }) {
 export default function Dashboard({ liveCams = {} }) {
   const [cameras,  setCameras]  = useState([]);
   const [stats,    setStats]    = useState({});
+  const [presence, setPresence] = useState({});
   const [page,     setPage]     = useState(0);
   const [view,     setView]     = useState("grid");
   const [selected, setSelected] = useState(null);
@@ -91,13 +99,21 @@ export default function Dashboard({ liveCams = {} }) {
   const load = async () => {
     setLoading(true);
     try {
-      const [camData, statsData] = await Promise.all([api.getCameras(), api.getStats()]);
+      const [camData, statsData, presenceData] = await Promise.all([
+        api.getCameras(), api.getStats(), api.getPresenceSummary(),
+      ]);
       setCameras(camData.cameras || []);
       setStats(statsData);
+      setPresence(presenceData);
     } finally { setLoading(false); }
   };
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    load();
+    // Customers Now is live — refresh it more often than a manual reload.
+    const t = setInterval(() => { api.getPresenceSummary().then(setPresence).catch(() => {}); }, 15000);
+    return () => clearInterval(t);
+  }, []);
 
   const totalPages = Math.ceil(cameras.length / PAGE_SIZE);
   const pageCams   = cameras.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
@@ -130,12 +146,14 @@ export default function Dashboard({ liveCams = {} }) {
 
       <div className="stats-grid">
         {[
-          { label: "Cameras",   value: stats.total_cameras   ?? cameras.length },
-          { label: "Active",    value: stats.active_cameras  ?? cameras.filter(c=>c.enabled).length },
-          { label: "Alerts",    value: stats.today_alerts    ?? 0 },
-          { label: "Customers", value: stats.customer_count_today ?? 0 },
-          { label: "Vehicles",  value: stats.vehicle_count_today  ?? 0 },
-          { label: "Drawers",   value: stats.drawer_opens_today   ?? 0 },
+          { label: "Cameras",      value: stats.total_cameras   ?? cameras.length },
+          { label: "Active",       value: stats.active_cameras  ?? cameras.filter(c=>c.enabled).length },
+          { label: "Customers Now",value: presence.customers_now ?? 0 },
+          { label: "Avg Dwell",    value: formatDwell(presence.avg_dwell_seconds_today) },
+          { label: "Alerts",       value: stats.today_alerts    ?? 0 },
+          { label: "Customers",    value: stats.customer_count_today ?? 0 },
+          { label: "Vehicles",     value: stats.vehicle_count_today  ?? 0 },
+          { label: "Drawers",      value: stats.drawer_opens_today   ?? 0 },
         ].map(s => (
           <div key={s.label} className="stat-card">
             <div className="stat-label">{s.label}</div>

@@ -262,6 +262,8 @@ class CameraWorker(threading.Thread):
             "detection":       result["detection"],
             "connection_mode": self.mode,
         }
+        if "presence" in result:
+            payload["presence"] = result["presence"]
         url     = self.cfg["cloud_url"].rstrip("/") + "/api/ingest"
         headers = {"X-Agent-Key": self.cfg["agent_key"]}
         delay = 2
