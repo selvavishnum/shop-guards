@@ -8,7 +8,7 @@ import SettingsPage from "./pages/Settings";
 import CamerasPage from "./pages/Cameras";
 import StaffPage   from "./pages/Staff";
 import AttendancePage from "./pages/Attendance";
-import { openAlertWS } from "./services/api";
+import { openAlertWS, api } from "./services/api";
 
 const ALERT_LABELS = {
   intrusion:         "Zone Intrusion",
@@ -28,6 +28,7 @@ const ALERT_LABELS = {
 export default function App() {
   const [toasts, setToasts] = useState([]);
   const [wsOk,   setWsOk]   = useState(false);
+  const [sysStatus, setSysStatus] = useState(null);
   const [navOpen, setNavOpen] = useState(false);
   const wsRef = useRef(null);
   const location = useLocation();
@@ -37,6 +38,19 @@ export default function App() {
 
   // Close the mobile nav drawer automatically whenever the route changes.
   useEffect(() => { setNavOpen(false); }, [location.pathname]);
+
+  // Poll the aggregate LIVE/DEGRADED/OFFLINE status — richer than just the
+  // raw websocket connection, since it reflects whether cameras are actually
+  // reporting fresh data (and catches an agent stuck in ISAPI fallback mode).
+  useEffect(() => {
+    let cancelled = false;
+    const load = () => {
+      api.getSystemStatus().then(s => { if (!cancelled) setSysStatus(s); }).catch(() => {});
+    };
+    load();
+    const t = setInterval(load, 15000);
+    return () => { cancelled = true; clearInterval(t); };
+  }, []);
 
   useEffect(() => {
     function connect() {
@@ -68,6 +82,17 @@ export default function App() {
     return () => wsRef.current?.close();
   }, []);
 
+  // Combine raw websocket connectivity with the backend's aggregate camera
+  // freshness check into one of three states the topbar badge shows.
+  const connState = !wsOk
+    ? "offline"
+    : sysStatus?.status === "degraded"
+      ? "degraded"
+      : sysStatus?.status === "offline"
+        ? "offline"
+        : "live";
+  const connLabel = { live: "Live", degraded: "Degraded", offline: "Offline" }[connState];
+
   return (
     <div className="layout">
       <header className="topbar">
@@ -78,9 +103,9 @@ export default function App() {
           <Shield size={16} strokeWidth={1.5} />
           ShopGuard AI
         </div>
-        <div className="topbar-status">
-          <div className={`status-dot${wsOk ? "" : " offline"}`} />
-          {wsOk ? "Live" : "Reconnecting"}
+        <div className={`topbar-status status-${connState}`} title={sysStatus?.reason || ""}>
+          <div className={`status-dot status-dot-${connState}`} />
+          {connLabel}
         </div>
       </header>
 

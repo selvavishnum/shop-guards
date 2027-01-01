@@ -138,6 +138,15 @@ def init_db():
             conn.commit()
         except Exception:
             pass
+    for col, dflt_sql in [
+        ("last_snapshot_at", "''"),
+        ("connection_mode",  "''"),
+    ]:
+        try:
+            conn.execute(f"ALTER TABLE cameras ADD COLUMN {col} TEXT DEFAULT {dflt_sql}")
+            conn.commit()
+        except Exception:
+            pass
     conn.close()
 
 
@@ -222,9 +231,18 @@ def delete_camera(serial):
     conn.close()
 
 
-def update_snapshot(serial, b64):
+def update_snapshot(serial, b64, connection_mode=None):
     conn = get_conn()
-    conn.execute("UPDATE cameras SET last_snapshot=? WHERE serial=?", (b64, serial))
+    if connection_mode:
+        conn.execute(
+            "UPDATE cameras SET last_snapshot=?, last_snapshot_at=datetime('now'), connection_mode=? WHERE serial=?",
+            (b64, connection_mode, serial),
+        )
+    else:
+        conn.execute(
+            "UPDATE cameras SET last_snapshot=?, last_snapshot_at=datetime('now') WHERE serial=?",
+            (b64, serial),
+        )
     conn.commit()
     conn.close()
 
@@ -324,6 +342,79 @@ def get_stats():
         "by_alert_type":       [dict(r) for r in by_alert_type],
         "hourly":              [dict(r) for r in hourly],
         "top_cameras":         [dict(r) for r in top_cameras],
+    }
+
+
+def get_system_status():
+    """Aggregate LIVE / DEGRADED / OFFLINE status across every enabled camera,
+    replacing the old binary 'websocket connected or not' signal. A camera
+    counts as fresh if it reported within 2x the scan interval, stale within
+    4x, and never/offline beyond that. Any camera reporting a non-primary
+    connection_mode (e.g. an agent's ISAPI fallback) also marks the system
+    DEGRADED even if every camera is individually "fresh"."""
+    import time as _time
+
+    conn = get_conn()
+    cams = conn.execute(
+        "SELECT serial, enabled, source, connection_mode, last_snapshot_at FROM cameras"
+    ).fetchall()
+    scan_interval = int(get_setting("scan_interval") or 60)
+    agent_seen    = get_setting("agent_last_seen", "")
+    conn.close()
+
+    stale_after   = max(scan_interval * 2, 60)
+    offline_after = max(scan_interval * 4, 180)
+    now = _time.time()
+
+    enabled_cams = [c for c in cams if c["enabled"]]
+    fresh = stale = never = 0
+    degraded_modes = set()
+
+    for c in enabled_cams:
+        ts = c["last_snapshot_at"] or ""
+        mode = c["connection_mode"] or c["source"] or "rtsp"
+        if not ts:
+            never += 1
+            continue
+        try:
+            age = now - _time.mktime(_time.strptime(ts, "%Y-%m-%d %H:%M:%S"))
+        except Exception:
+            never += 1
+            continue
+        if age <= stale_after:
+            fresh += 1
+            if mode not in ("rtsp", "ezviz_cloud", "agent", ""):
+                degraded_modes.add(mode)
+        elif age <= offline_after:
+            stale += 1
+        else:
+            never += 1
+
+    any_agent_cam = any((c["source"] == "agent") for c in cams)
+    agent_age = None
+    if agent_seen.isdigit():
+        agent_age = now - int(agent_seen)
+
+    if not enabled_cams:
+        status, reason = "offline", "No cameras configured"
+    elif fresh == 0:
+        status, reason = "offline", "No camera has reported recently"
+    elif stale > 0:
+        status, reason = "degraded", f"{stale} camera(s) haven't reported recently"
+    elif degraded_modes:
+        status, reason = "degraded", f"Running in fallback mode: {', '.join(sorted(degraded_modes))}"
+    elif any_agent_cam and agent_age is not None and agent_age > stale_after:
+        status, reason = "degraded", "On-site agent heartbeat is delayed"
+    else:
+        status, reason = "live", "All cameras reporting normally"
+
+    return {
+        "status": status,
+        "reason": reason,
+        "cameras_fresh":  fresh,
+        "cameras_stale":  stale,
+        "cameras_never":  never,
+        "degraded_modes": sorted(degraded_modes),
     }
 
 

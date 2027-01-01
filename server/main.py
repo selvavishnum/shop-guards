@@ -294,6 +294,7 @@ class IngestBody(BaseModel):
     features: str | None = None
     snapshot_b64: str | None = ""
     detection: dict
+    connection_mode: str | None = None   # "rtsp" | "isapi" | "offline" — reported by the agent
 
 
 @app.post("/api/ingest")
@@ -315,7 +316,7 @@ async def ingest(body: IngestBody, x_agent_key: str = Header(default="")):
     snap_b64 = body.snapshot_b64 or det.get("annotated_b64", "")
 
     if snap_b64:
-        database.update_snapshot(body.serial, snap_b64)
+        database.update_snapshot(body.serial, snap_b64, body.connection_mode)
 
     database.set_setting("agent_last_seen", str(int(time.time())))
 
@@ -345,6 +346,15 @@ async def agent_status():
         "online":     age is not None and age < 90,
         "seconds_ago": age,
     }
+
+
+@app.get("/api/system/status")
+async def system_status():
+    """Aggregate LIVE/DEGRADED/OFFLINE status across all cameras — the topbar
+    badge uses this instead of just the raw websocket connection state, so a
+    camera quietly failing (or an agent running in ISAPI fallback mode)
+    actually shows up instead of a false "Live"."""
+    return database.get_system_status()
 
 
 def _agent_authed(x_agent_key: str) -> bool:

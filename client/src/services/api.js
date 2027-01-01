@@ -17,6 +17,7 @@ export const api = {
   saveSettings: (body) => http.post("/api/settings", body).then(r => r.data),
 
   getAgentStatus: () => http.get("/api/agent/status").then(r => r.data),
+  getSystemStatus: () => http.get("/api/system/status").then(r => r.data),
 
   getStaffList: ()   => http.get("/api/staff").then(r => r.data),
   addStaff:     (body) => http.post("/api/staff", body).then(r => r.data),

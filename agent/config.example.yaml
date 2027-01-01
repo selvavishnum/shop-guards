@@ -60,6 +60,16 @@ staff_sync_interval: 30
 #  Cameras  — these RTSP URLs use your LOCAL IPs and stay inside the shop.
 #  features:  theft | vehicle | staff | product | face   (true/false)
 #  monitor_type:  theft | customer_count | cash_drawer | staff_misbehavior | staff_idle
+#
+#  ISAPI HTTP snapshot fallback (optional, Hikvision only):
+#  If the RTSP stream drops, the agent falls back to a plain HTTP snapshot so
+#  the dashboard doesn't go dark while RTSP reconnects in the background.
+#  For a standard Hikvision channel URL (.../Streaming/Channels/101) this is
+#  derived automatically — you don't need to set anything. Override only if
+#  your camera/NVR uses a non-standard path or different credentials:
+#    isapi_url:  http://192.168.31.36/ISAPI/Streaming/channels/101/picture
+#    isapi_user: admin           # defaults to the RTSP URL's username
+#    isapi_pass: Tu123456        # defaults to the RTSP URL's password
 # ─────────────────────────────────────────────────────────────────────────────
 cameras:
   # Hikvision DVR — Channel 1 main stream
