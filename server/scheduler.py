@@ -4,7 +4,7 @@ import json
 import base64
 import time
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from database import get_cameras, get_setting, update_snapshot
+from database import get_cameras, get_setting, update_snapshot, update_active_persons, log_customer_visit
 import rtsp_client
 import ezviz_client
 import ai_detector
@@ -50,6 +50,12 @@ async def _scan_camera(cam: dict):
             snap_b64 = base64.b64encode(buf.getvalue()).decode()
 
         update_snapshot(serial, snap_b64)
+
+        presence = detection.get("presence")
+        if presence:
+            update_active_persons(serial, presence.get("active_count", 0))
+            for v in presence.get("ended_visits", []):
+                log_customer_visit(serial, v["dwell_seconds"])
 
         await alert_manager.broadcast({
             "type":          "snapshot",

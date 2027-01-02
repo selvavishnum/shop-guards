@@ -184,6 +184,16 @@ class CameraWorker(threading.Thread):
         self.rtsp        = cam["rtsp_url"]
         self._cap        = None
         self._stop       = threading.Event()
+        self.mode        = "rtsp"   # "rtsp" | "isapi" | "offline" — reported to the cloud each upload
+
+        # ISAPI HTTP snapshot fallback — used when RTSP is down. Explicit
+        # isapi_url wins; otherwise try to derive one from a Hikvision-shaped
+        # RTSP URL. Falls back further to the RTSP URL's own credentials.
+        from isapi_client import derive_isapi_url, parse_rtsp_credentials
+        self.isapi_url = cam.get("isapi_url") or derive_isapi_url(self.rtsp)
+        rtsp_user, rtsp_pass = parse_rtsp_credentials(self.rtsp)
+        self.isapi_user = cam.get("isapi_user") or rtsp_user
+        self.isapi_pass = cam.get("isapi_pass") or rtsp_pass
 
     # ---- camera connection (kept open for a smooth feed) --------------------
     def _open(self):
@@ -222,6 +232,15 @@ class CameraWorker(threading.Thread):
                 return None
         return frame
 
+    def _grab_isapi(self):
+        """Degraded-mode fallback: a single HTTP snapshot over ISAPI, used
+        when RTSP is unavailable. Returns None if no ISAPI URL is known or
+        the request fails."""
+        if not self.isapi_url:
+            return None
+        from isapi_client import capture_isapi_frame
+        return capture_isapi_frame(self.isapi_url, self.isapi_user, self.isapi_pass, timeout=8)
+
     # ---- effective settings (cloud overrides local config) ------------------
     def _effective(self):
         ov = self.sync.overrides_for(self.serial) or {}
@@ -234,14 +253,17 @@ class CameraWorker(threading.Thread):
     # ---- upload -------------------------------------------------------------
     def _upload(self, result, monitor, features):
         payload = {
-            "serial":       self.serial,
-            "name":         self.cam.get("name", self.serial),
-            "location":     self.cam.get("location", ""),
-            "monitor_type": monitor,
-            "features":     json.dumps(features),
-            "snapshot_b64": result["snapshot_b64"],
-            "detection":    result["detection"],
+            "serial":          self.serial,
+            "name":            self.cam.get("name", self.serial),
+            "location":        self.cam.get("location", ""),
+            "monitor_type":    monitor,
+            "features":        json.dumps(features),
+            "snapshot_b64":    result["snapshot_b64"],
+            "detection":       result["detection"],
+            "connection_mode": self.mode,
         }
+        if "presence" in result:
+            payload["presence"] = result["presence"]
         url     = self.cfg["cloud_url"].rstrip("/") + "/api/ingest"
         headers = {"X-Agent-Key": self.cfg["agent_key"]}
         delay = 2
@@ -308,14 +330,6 @@ class CameraWorker(threading.Thread):
         backoff      = 3
 
         while not self._stop.is_set():
-            if self._cap is None:
-                if not self._open():
-                    log(f"connect failed, retry in {backoff}s", self.serial)
-                    self._stop.wait(backoff)
-                    backoff = min(backoff * 2, 60)
-                    continue
-                backoff = 3
-
             self.sync.maybe_refresh()
             if self.staff_dir is not None:
                 self.staff_dir.maybe_refresh()
@@ -325,19 +339,51 @@ class CameraWorker(threading.Thread):
                 self._stop.wait(interval)
                 continue
 
-            frame = self._grab_latest()
+            frame = None
+
+            if self._cap is None:
+                if self._open():
+                    backoff = 3
+                else:
+                    log(f"RTSP connect failed, retry in {backoff}s", self.serial)
+
+            if self._cap is not None:
+                frame = self._grab_latest()
+                if frame is None:
+                    log("RTSP stream dropped", self.serial)
+                    self._release()
+
+            if frame is not None:
+                self.mode = "rtsp"
+            else:
+                # RTSP unavailable this cycle — fall back to an HTTP snapshot
+                # so the dashboard still gets a fresh frame instead of going
+                # dark while RTSP recovers in the background.
+                frame = self._grab_isapi()
+                if frame is not None:
+                    self.mode = "isapi"
+                    log("using ISAPI snapshot fallback (RTSP down)", self.serial)
+                else:
+                    self.mode = "offline"
+
             if frame is None:
-                log("stream dropped, reconnecting", self.serial)
-                self._release()
+                backoff = min(backoff * 2, 60)
+                self._stop.wait(backoff)
                 continue
 
             try:
                 result = self.detector.analyze(self.serial, frame, zones, features, jpeg_quality)
                 self._upload(result, monitor, features)
                 d = result["detection"]
-                if d["person_count"] or d["vehicle_count"]:
-                    log(f"{d['person_count']}P {d['vehicle_count']}V", self.serial)
-                if features.get("face"):
+                if d["person_count"] or d["vehicle_count"] or self.mode != "rtsp":
+                    tag = f"{d['person_count']}P {d['vehicle_count']}V"
+                    if self.mode != "rtsp":
+                        tag += f" [{self.mode}]"
+                    log(tag, self.serial)
+                if features.get("face") and self.mode == "rtsp":
+                    # Face recognition wants a clean video frame — skip it on
+                    # single HTTP snapshots to avoid false negatives/positives
+                    # from a lower-quality fallback capture.
                     self._process_faces(frame)
             except Exception as e:
                 log(f"analyze error: {e}", self.serial)

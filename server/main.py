@@ -294,6 +294,8 @@ class IngestBody(BaseModel):
     features: str | None = None
     snapshot_b64: str | None = ""
     detection: dict
+    connection_mode: str | None = None   # "rtsp" | "isapi" | "offline" — reported by the agent
+    presence: dict | None = None         # {"active_count": int, "ended_visits": [{"dwell_seconds": float}]}
 
 
 @app.post("/api/ingest")
@@ -315,7 +317,12 @@ async def ingest(body: IngestBody, x_agent_key: str = Header(default="")):
     snap_b64 = body.snapshot_b64 or det.get("annotated_b64", "")
 
     if snap_b64:
-        database.update_snapshot(body.serial, snap_b64)
+        database.update_snapshot(body.serial, snap_b64, body.connection_mode)
+
+    if body.presence:
+        database.update_active_persons(body.serial, body.presence.get("active_count", 0))
+        for v in body.presence.get("ended_visits", []):
+            database.log_customer_visit(body.serial, v["dwell_seconds"])
 
     database.set_setting("agent_last_seen", str(int(time.time())))
 
@@ -345,6 +352,30 @@ async def agent_status():
         "online":     age is not None and age < 90,
         "seconds_ago": age,
     }
+
+
+@app.get("/api/system/status")
+async def system_status():
+    """Aggregate LIVE/DEGRADED/OFFLINE status across all cameras — the topbar
+    badge uses this instead of just the raw websocket connection state, so a
+    camera quietly failing (or an agent running in ISAPI fallback mode)
+    actually shows up instead of a false "Live"."""
+    return database.get_system_status()
+
+
+@app.get("/api/presence/summary")
+async def presence_summary():
+    """Customers Now (live count, summed across cameras with the 'Tracking'
+    feature enabled) + today's average dwell time, fed by the lightweight
+    per-camera centroid tracker in ai_detector.py / the on-site agent."""
+    return database.get_presence_summary()
+
+
+@app.get("/api/timeline")
+async def timeline(limit: int = 50):
+    """Narrative event feed — alerts, staff check-in/out, and completed
+    customer visits merged into one plain-language, chronological list."""
+    return {"events": database.get_timeline(limit=min(limit, 200))}
 
 
 def _agent_authed(x_agent_key: str) -> bool:
