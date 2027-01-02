@@ -289,6 +289,75 @@ def get_presence_summary():
     }
 
 
+# Local copy of the alert-type labels used only to build timeline narratives
+# (alert_manager.py owns the canonical copy used for alerting/email — kept
+# separate here to avoid a circular import between the two modules).
+_TIMELINE_ALERT_TEXT = {
+    "intrusion":          "Person detected in a restricted zone",
+    "after_hours":        "Activity detected after closing hours",
+    "crowd":              "Crowd threshold exceeded",
+    "customer_entry":     "Customer entered",
+    "drawer_open":        "Cash drawer opened",
+    "drawer_no_customer": "Cash drawer opened with no customer present",
+    "misbehavior":        "Unusual staff activity detected",
+    "staff_idle":         "Staff idle for an extended period",
+    "vehicle_detected":   "Vehicle detected",
+    "phone_use":          "Phone use detected",
+    "bag_suspicious":     "Bag near product zone — flagged for review",
+    "item_activity":      "Customer spent time in the product area",
+    "print_failed":       "Bill print failed",
+}
+
+
+def _format_duration(seconds):
+    m, s = int(seconds // 60), int(seconds % 60)
+    return f"{m}m {s}s" if m else f"{s}s"
+
+
+def get_timeline(limit=50):
+    """Merges alerts, staff attendance, and completed customer visits into one
+    chronological feed with a plain-language narrative per entry — the
+    "what's been happening" view, as opposed to Alerts' filterable raw list."""
+    conn = get_conn()
+    alerts = conn.execute(
+        "SELECT created_at, camera_name, alert_type, person_count, vehicle_count "
+        "FROM alerts ORDER BY created_at DESC LIMIT ?", (limit,)
+    ).fetchall()
+    attendance = conn.execute(
+        "SELECT created_at, staff_name, event_type FROM attendance "
+        "ORDER BY created_at DESC LIMIT ?", (limit,)
+    ).fetchall()
+    visits = conn.execute(
+        "SELECT v.ended_at, v.dwell_seconds, COALESCE(c.name, v.camera_serial) as camera_name "
+        "FROM customer_visits v LEFT JOIN cameras c ON c.serial = v.camera_serial "
+        "WHERE v.dwell_seconds >= 5 ORDER BY v.ended_at DESC LIMIT ?", (limit,)
+    ).fetchall()
+    conn.close()
+
+    events = []
+    for a in alerts:
+        text  = _TIMELINE_ALERT_TEXT.get(a["alert_type"], a["alert_type"])
+        extra = f" ({a['person_count']} person{'s' if a['person_count'] != 1 else ''})" if a["person_count"] else ""
+        events.append({
+            "time": a["created_at"], "kind": "alert", "alert_type": a["alert_type"],
+            "narrative": f"{text} at {a['camera_name']}{extra}",
+        })
+    for a in attendance:
+        verb = "checked in" if a["event_type"] == "in" else "checked out"
+        events.append({
+            "time": a["created_at"], "kind": "attendance",
+            "narrative": f"{a['staff_name']} {verb}",
+        })
+    for v in visits:
+        events.append({
+            "time": v["ended_at"], "kind": "visit",
+            "narrative": f"Customer visit ended at {v['camera_name']} — in view for {_format_duration(v['dwell_seconds'])}",
+        })
+
+    events.sort(key=lambda e: e["time"], reverse=True)
+    return events[:limit]
+
+
 def inc_empty_scans(serial):
     conn = get_conn()
     conn.execute("UPDATE cameras SET empty_scans=empty_scans+1 WHERE serial=?", (serial,))
@@ -371,6 +440,9 @@ def get_stats():
     vehicles = conn.execute(
         "SELECT COALESCE(SUM(vehicle_count),0) FROM daily_counts WHERE date=date('now')"
     ).fetchone()[0]
+    items_activity = conn.execute(
+        "SELECT COUNT(*) FROM alerts WHERE alert_type='item_activity' AND date(created_at)=date('now')"
+    ).fetchone()[0]
     cams = get_cameras()
     conn.close()
     return {
@@ -378,6 +450,7 @@ def get_stats():
         "customer_count_today": customers,
         "drawer_opens_today":  drawers,
         "vehicle_count_today": vehicles,
+        "items_activity_today": items_activity,
         "total_cameras":       len(cams),
         "active_cameras":      sum(1 for c in cams if c.get("enabled", 1)),
         "by_monitor":          [dict(r) for r in by_monitor],

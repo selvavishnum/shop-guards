@@ -12,6 +12,7 @@ from database import get_setting, save_alert, inc_daily, inc_empty_scans, reset_
 
 _cooldowns: dict[str, float] = {}
 _ws_listeners: list = []
+_zone_dwell: dict[str, int] = {}   # serial -> consecutive scans with a bag in a product zone
 
 ALERT_LABELS = {
     "intrusion":         "Zone Intrusion",
@@ -25,6 +26,7 @@ ALERT_LABELS = {
     "vehicle_detected":  "Vehicle Detected",
     "phone_use":         "Phone Use Detected",
     "bag_suspicious":    "Suspicious Bag",
+    "item_activity":     "Product Area Activity",
     "print_failed":      "Bill Print Failed",
 }
 
@@ -106,6 +108,23 @@ async def process(serial: str, name: str, detection: dict, cam: dict):
     if features.get("product") and bag_count > 0 and in_zone:
         if not _cooled(f"{serial}:bag", cooldown):
             triggered.append("bag_suspicious"); _mark(f"{serial}:bag")
+
+    if features.get("product"):
+        # "Item activity" is a neutral, dwell-based heuristic, deliberately
+        # distinct from the instant "bag_suspicious" flag above: it's not
+        # claiming anyone took anything, or identifying which product — YOLO
+        # has no notion of individual grocery items. It just means "a bag
+        # stayed near hands in a product zone across multiple scans," logged
+        # for the activity timeline/dashboard count rather than as a security
+        # alert. A couple of consecutive qualifying scans filters out a bag
+        # just passing through frame for one snapshot.
+        if bag_count > 0 and in_zone:
+            _zone_dwell[serial] = _zone_dwell.get(serial, 0) + 1
+        else:
+            _zone_dwell[serial] = 0
+        if _zone_dwell[serial] >= 2 and not _cooled(f"{serial}:item_activity", cooldown):
+            triggered.append("item_activity"); _mark(f"{serial}:item_activity")
+            _zone_dwell[serial] = 0
 
     if monitor == "customer_count":
         if count > 0 and not _cooled(f"{serial}:customer_entry", 30):

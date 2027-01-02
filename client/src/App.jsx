@@ -1,9 +1,10 @@
 import { Routes, Route, NavLink, useLocation } from "react-router-dom";
 import { useEffect, useRef, useState } from "react";
-import { LayoutGrid, Bell, BarChart2, Settings, Shield, Video, Users, Clock, Menu, X } from "lucide-react";
+import { LayoutGrid, Bell, BarChart2, Settings, Shield, Video, Users, Clock, Menu, X, History } from "lucide-react";
 import Dashboard   from "./pages/Dashboard";
 import Alerts      from "./pages/Alerts";
 import Analytics   from "./pages/Analytics";
+import Timeline    from "./pages/Timeline";
 import SettingsPage from "./pages/Settings";
 import CamerasPage from "./pages/Cameras";
 import StaffPage   from "./pages/Staff";
@@ -22,6 +23,7 @@ const ALERT_LABELS = {
   vehicle_detected:  "Vehicle",
   phone_use:         "Phone Use",
   bag_suspicious:    "Suspicious Bag",
+  item_activity:     "Product Area Activity",
   print_failed:      "Bill Print Failed",
 };
 
@@ -124,6 +126,9 @@ export default function App() {
         <NavLink to="/analytics" className={({ isActive }) => `nav-item${isActive ? " active" : ""}`}>
           <BarChart2 size={14} strokeWidth={1.5} /> Analytics
         </NavLink>
+        <NavLink to="/timeline" className={({ isActive }) => `nav-item${isActive ? " active" : ""}`}>
+          <History size={14} strokeWidth={1.5} /> Timeline
+        </NavLink>
         <NavLink to="/attendance" className={({ isActive }) => `nav-item${isActive ? " active" : ""}`}>
           <Clock size={14} strokeWidth={1.5} /> Attendance
         </NavLink>
@@ -145,6 +150,7 @@ export default function App() {
           <Route path="/"          element={<Dashboard liveCams={liveCams} />} />
           <Route path="/alerts"    element={<Alerts />} />
           <Route path="/analytics" element={<Analytics />} />
+          <Route path="/timeline"  element={<Timeline />} />
           <Route path="/attendance" element={<AttendancePage />} />
           <Route path="/cameras"   element={<CamerasPage />} />
           <Route path="/staff"    element={<StaffPage />} />

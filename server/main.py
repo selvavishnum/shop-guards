@@ -371,6 +371,13 @@ async def presence_summary():
     return database.get_presence_summary()
 
 
+@app.get("/api/timeline")
+async def timeline(limit: int = 50):
+    """Narrative event feed — alerts, staff check-in/out, and completed
+    customer visits merged into one plain-language, chronological list."""
+    return {"events": database.get_timeline(limit=min(limit, 200))}
+
+
 def _agent_authed(x_agent_key: str) -> bool:
     return bool(x_agent_key) and x_agent_key == database.get_setting("agent_key")
 

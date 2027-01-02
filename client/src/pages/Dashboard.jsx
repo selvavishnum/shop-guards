@@ -151,6 +151,7 @@ export default function Dashboard({ liveCams = {} }) {
           { label: "Customers Now",value: presence.customers_now ?? 0 },
           { label: "Avg Dwell",    value: formatDwell(presence.avg_dwell_seconds_today) },
           { label: "Alerts",       value: stats.today_alerts    ?? 0 },
+          { label: "Activity Logs",value: stats.items_activity_today ?? 0 },
           { label: "Customers",    value: stats.customer_count_today ?? 0 },
           { label: "Vehicles",     value: stats.vehicle_count_today  ?? 0 },
           { label: "Drawers",      value: stats.drawer_opens_today   ?? 0 },
